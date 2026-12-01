@@ -1,0 +1,70 @@
+version: 0.0.1
+kind: captain_toolset
+name: AI/ML API
+author: chatwoot
+category: Business data & research
+description: Search the web, read web pages as Markdown, and take page screenshots with AI/ML API.
+
+secrets:
+  api_key:
+    label: AI/ML API key
+    type: password
+    required: true
+
+tools:
+  - id: search_web
+    title: Search Web
+    description: Search the web and get the top 5 results with titles, links, and short excerpts. Use this to find current public information, such as a product's documentation, a company's policies, or recent news. To read a whole result, pass its link to Read Web Page.
+    http_method: POST
+    endpoint_url: https://tools.aimlapi.com/v1/tools/run
+    auth_type: bearer
+    auth_config:
+      token: ${{ secrets.api_key }}
+    param_schema:
+      - name: query
+        type: string
+        description: The search query, up to 400 characters.
+        required: true
+    request_template: |-
+      {% capture bs %}\{% endcapture %}{% capture escaped_bs %}\\\\{% endcapture %}{% capture escaped_quote %}\"{% endcapture %}{"tool":"tavily/search","max_cost_usd":0.03,"input":{"query":"{{ query | newline_to_br | replace: "<br />", " " | strip_newlines | replace: bs, escaped_bs | replace: '"', escaped_quote }}","search_depth":"basic","max_results":5}}
+    response_template: |-
+      {% if response.status == "completed" and response.output.results %}{% for result in response.output.results %}- {{ result.title }}: {{ result.url }}{% if result.content != blank %}
+        {{ result.content | strip_newlines | truncate: 400 }}{% endif %}
+      {% else %}No results found.
+      {% endfor %}{% else %}AI/ML API returned an unexpected response.{% endif %}
+
+  - id: read_web_page
+    title: Read Web Page
+    description: Read one public web page and get its main text as Markdown, up to 8,000 characters. Use this after Search Web, or when the customer shares a link. The URL must start with http:// or https://.
+    http_method: POST
+    endpoint_url: https://tools.aimlapi.com/v1/tools/run
+    auth_type: bearer
+    auth_config:
+      token: ${{ secrets.api_key }}
+    param_schema:
+      - name: url
+        type: string
+        description: The full page URL, including https://.
+        required: true
+    request_template: |-
+      {% capture bs %}\{% endcapture %}{% capture escaped_bs %}\\\\{% endcapture %}{% capture escaped_quote %}\"{% endcapture %}{"tool":"mrscraper/scrape-markdown","input":{"url":"{{ url | strip_newlines | strip | replace: bs, escaped_bs | replace: '"', escaped_quote }}","timeout":15}}
+    response_template: |-
+      {% if response.status == "completed" and response.output.markdown %}{{ response.output.markdown | truncate: 8000 }}{% elsif response.status == "completed" %}The page has no readable text.{% else %}AI/ML API returned an unexpected response.{% endif %}
+
+  - id: take_screenshot
+    title: Take Screenshot
+    description: Take a screenshot of a public web page and get a link to the image. Use this when the customer reports that a page looks broken and you need to see what it shows. The URL must start with http:// or https://.
+    http_method: POST
+    endpoint_url: https://tools.aimlapi.com/v1/tools/run
+    auth_type: bearer
+    auth_config:
+      token: ${{ secrets.api_key }}
+    param_schema:
+      - name: url
+        type: string
+        description: The full page URL, including https://.
+        required: true
+    request_template: |-
+      {% capture bs %}\{% endcapture %}{% capture escaped_bs %}\\\\{% endcapture %}{% capture escaped_quote %}\"{% endcapture %}{"tool":"dataforseo/onpage-page-screenshot","input":{"url":"{{ url | strip_newlines | strip | replace: bs, escaped_bs | replace: '"', escaped_quote }}","disable_cookie_popup":true,"full_page_screenshot":false}}
+    response_template: |-
+      {% assign task = response.output | first %}{% assign shot = task.items | first %}{% if response.status == "completed" and shot.image %}Screenshot: {{ shot.image }}{% elsif response.status == "completed" and task.error_message %}The page could not be captured: {{ task.error_message }}{% else %}AI/ML API returned an unexpected response.{% endif %}

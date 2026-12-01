@@ -8,6 +8,7 @@ Every integration in the [Captain tools catalog](https://www.chatwoot.com/captai
 
 | Integration | Category | What Captain can do |
 | --- | --- | --- |
+| [AI/ML API](aimlapi) | Business data & research | Search the web, read web pages, and take page screenshots. |
 | [Attio](attio) | CRM | Look up people, companies, deals, and notes, and add notes to records. |
 | [Better Stack](better-stack) | Engineering & status | View monitors and uptime incidents. |
 | [Cal.com](cal-com) | Scheduling | Find bookings and available times. |
