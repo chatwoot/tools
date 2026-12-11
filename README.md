@@ -13,7 +13,7 @@ Every integration in the [Captain tools catalog](https://www.chatwoot.com/captai
 | [Cal.com](cal-com) | Scheduling | Find bookings and available times. |
 | [Context.dev](context-dev) | Business data & research | Search the web, research questions, and look up people. |
 | [OpenStatus.dev](openstatus-dev) | Engineering & status | Check status page status, monitors, and active incidents. |
-| [Stripe](stripe) | Payments & billing | Check customer payments, invoices, and subscriptions. |
+| [Stripe](stripe) | Payments & billing | Check customer payments, invoices, and subscriptions, and refund a payment within limits you set. |
 
 ## Using an integration
 
