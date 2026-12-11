@@ -1,9 +1,9 @@
-version: 0.1.0
+version: 0.2.0
 kind: captain_toolset
 name: Stripe
 author: chatwoot
 category: Payments & billing
-description: Check customer payments, invoices, and subscriptions in Stripe.
+description: Check customer payments, invoices, and subscriptions in Stripe, and refund a payment within limits you set.
 
 headers:
   Stripe-Version: '2026-08-26.dahlia'
@@ -29,6 +29,8 @@ tools:
         description: The customer's email address.
         required: true
         source: verified.email
+    stores:
+      customer_id: data[*].id
     response_template: |-
       {% if response.object == "search_result" %}{% for customer in response.data %}- {{ customer.name | default: "No name" }} <{{ customer.email }}>
         Customer ID: {{ customer.id }}
@@ -46,11 +48,14 @@ tools:
     auth_type: bearer
     auth_config:
       token: ${{ secrets.api_key }}
+    stores:
+      payment_intent_id: data[?status=='succeeded'].id
     param_schema:
       - name: customer_id
         type: string
         description: The Stripe customer ID from Find Customers by Email, starting with cus_.
         required: true
+        source: stored.customer_id
     response_template: |-
       {% if response.object == "list" %}{% assign zero_decimal = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf" | split: " " %}{% assign three_decimal = "bhd jod kwd omr tnd" | split: " " %}{% for payment in response.data %}{% if zero_decimal contains payment.currency %}{% assign divisor = 1 %}{% elsif three_decimal contains payment.currency %}{% assign divisor = 1000.0 %}{% else %}{% assign divisor = 100.0 %}{% endif %}{% assign charge = payment.latest_charge %}- {{ payment.created | date: "%Y-%m-%d" }} · {{ payment.amount | divided_by: divisor }} {{ payment.currency | upcase }} · {{ payment.status | replace: "_", " " }}{% if payment.description and payment.description != "" %} · {{ payment.description }}{% endif %}{% if payment.status != "succeeded" and payment.last_payment_error %}
         Failure: {{ payment.last_payment_error.message }}{% if payment.last_payment_error.decline_code %} (decline code: {{ payment.last_payment_error.decline_code }}){% endif %}{% endif %}{% if charge %}{% if charge.payment_method_details.card %}
@@ -75,6 +80,7 @@ tools:
         type: string
         description: The Stripe customer ID from Find Customers by Email, starting with cus_.
         required: true
+        source: stored.customer_id
     response_template: |-
       {% if response.object == "list" %}{% assign zero_decimal = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf" | split: " " %}{% assign three_decimal = "bhd jod kwd omr tnd" | split: " " %}{% assign shown = 0 %}{% for invoice in response.data %}{% if shown >= 10 %}{% break %}{% endif %}{% unless invoice.status == "draft" %}{% assign shown = shown | plus: 1 %}{% if zero_decimal contains invoice.currency %}{% assign divisor = 1 %}{% elsif three_decimal contains invoice.currency %}{% assign divisor = 1000.0 %}{% else %}{% assign divisor = 100.0 %}{% endif %}{% if invoice.status == "open" or invoice.status == "uncollectible" %}{% assign payable = true %}{% else %}{% assign payable = false %}{% endif %}- Invoice {{ invoice.number }} · {{ invoice.created | date: "%Y-%m-%d" }} · {{ invoice.status }} · total {{ invoice.total | divided_by: divisor }} {{ invoice.currency | upcase }}{% if payable %}
         Amount due: {{ invoice.amount_remaining | divided_by: divisor }} {{ invoice.currency | upcase }}{% if invoice.due_date %}, due {{ invoice.due_date | date: "%Y-%m-%d" }}{% endif %}{% endif %}{% if invoice.hosted_invoice_url %}
@@ -96,6 +102,7 @@ tools:
         type: string
         description: The Stripe customer ID from Find Customers by Email, starting with cus_.
         required: true
+        source: stored.customer_id
     response_template: |-
       {% if response.object == "list" %}{% assign zero_decimal = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf" | split: " " %}{% assign three_decimal = "bhd jod kwd omr tnd" | split: " " %}{% for subscription in response.data %}{% if subscription.status == "canceled" or subscription.status == "incomplete_expired" %}{% assign ended = true %}{% else %}{% assign ended = false %}{% endif %}- Subscription {{ subscription.id }} · {{ subscription.status | replace: "_", " " }} · started {{ subscription.start_date | default: subscription.created | date: "%Y-%m-%d" }}{% if subscription.description %}
         Description: {{ subscription.description }}{% endif %}{% for item in subscription.items.data %}{% assign price = item.price %}{% if zero_decimal contains price.currency %}{% assign divisor = 1 %}{% elsif three_decimal contains price.currency %}{% assign divisor = 1000.0 %}{% else %}{% assign divisor = 100.0 %}{% endif %}
@@ -106,3 +113,48 @@ tools:
         Ended on: {{ subscription.ended_at | default: subscription.canceled_at | date: "%Y-%m-%d" }}{% endif %}
       {% else %}No subscriptions found for this customer.
       {% endfor %}{% else %}Stripe returned an unexpected response.{% endif %}
+
+  - id: refund_payment
+    title: Refund Payment
+    description: Refund one of the customer's own payments in full. Use only when the customer asks for a refund of a specific payment. Chatwoot checks the refund rules, so tell the customer only what this tool returns.
+    http_method: POST
+    requires_email_verification: true
+    enabled: false
+    endpoint_url: https://api.stripe.com/v1/refunds?payment_intent={{ payment_intent_id | url_encode }}
+    auth_type: bearer
+    auth_config:
+      token: ${{ secrets.api_key }}
+    param_schema:
+      - name: payment_intent_id
+        type: string
+        description: The ID of the payment to refund, starting with pi_, from List Payments.
+        required: true
+        source: stored.payment_intent_id
+    guards:
+      idempotency_header: Idempotency-Key
+      settings:
+        - max_payment_age_days
+        - max_refund_amount
+        - max_refunds_in_period
+        - refund_period_days
+      lookups:
+        payment:
+          url: https://api.stripe.com/v1/payment_intents/{{ payment_intent_id | url_encode }}
+        recent_charges:
+          for_each: customer_id
+          url: 'https://api.stripe.com/v1/charges?customer={{ item | url_encode }}&limit=100&created%5Bgte%5D={% assign window = settings.refund_period_days | plus: settings.max_payment_age_days | times: 86400 %}{{ now | minus: window }}'
+      rules:
+        - check: within_days
+          value: payment.created
+          limit: max_payment_age_days
+          reason: The payment is older than the refund window.
+        - check: at_most
+          value: payment.amount_received
+          limit: max_refund_amount
+          reason: The payment is above the amount that can be refunded in chat.
+        - check: under
+          value: 'length(recent_charges[].data[] | [?amount_refunded > `0`])'
+          limit: max_refunds_in_period
+          reason: The customer already had the most refunds allowed in this period.
+    response_template: |-
+      {% if response.object == "refund" %}{% assign zero_decimal = "bif clp djf gnf jpy kmf krw mga pyg rwf vnd vuv xaf xof xpf" | split: " " %}{% assign three_decimal = "bhd jod kwd omr tnd" | split: " " %}{% if zero_decimal contains response.currency %}{% assign divisor = 1 %}{% elsif three_decimal contains response.currency %}{% assign divisor = 1000.0 %}{% else %}{% assign divisor = 100.0 %}{% endif %}Stripe refund {{ response.id }} for payment {{ response.payment_intent }}: {{ response.amount | divided_by: divisor }} {{ response.currency | upcase }}, status {{ response.status }}.{% if response.status == "pending" %} The refund is in progress and usually reaches the card in 5 to 10 business days.{% elsif response.status != "succeeded" %} The refund did not go through. Do not tell the customer it was refunded. Offer to hand the conversation to a support agent.{% endif %}{% else %}Stripe returned an unexpected response. Do not tell the customer a refund was made. Offer to hand the conversation to a support agent.{% endif %}
